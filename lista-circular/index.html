@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lista circular doble: agregar nodos paso a paso</title>
+  <style>
+    :root{
+      --bg:#0f172a; --panel:#111827; --ink:#e5e7eb; --muted:#9ca3af;
+      --accent:#f59e0b; --next:#3b82f6; --prev:#ef4444; --ok:#10b981;
+    }
+    html,body{height:100%}
+    body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,Segoe UI,Roboto,Arial;display:grid;grid-template-rows:auto 1fr auto;gap:12px}
+    header{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--panel);box-shadow:0 2px 0 rgb(255 255 255/0.03) inset}
+    header h1{font-size:18px;margin:0;font-weight:800}
+    .controls{display:flex;flex-wrap:wrap;gap:10px;margin-left:auto}
+    button, input[type=text]{background:#1f2937;color:var(--ink);border:1px solid #374151;padding:8px 12px;border-radius:10px;font-size:14px;outline:none}
+    button{cursor:pointer}
+    button.primary{background:var(--accent);color:#111827;border:0;font-weight:800}
+    button:disabled{opacity:.6;cursor:not-allowed}
+    main{display:grid;grid-template-columns:320px 1fr;gap:14px;padding:0 18px 12px}
+    .panel{background:var(--panel);border-radius:14px;padding:14px}
+    .legend{display:grid;gap:10px}
+    .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 8px;border-radius:999px;background:#1f2937;border:1px solid #374151;margin-right:8px}
+    .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+    .dot.next{background:var(--next)}.dot.prev{background:var(--prev)}.dot.head{background:var(--accent)}
+    .status{min-height:74px;background:#0b1220;border:1px dashed #334155;border-radius:10px;padding:12px;margin-top:6px}
+    .listview{font-family:ui-monospace,Consolas,monospace;background:#0b1220;border:1px solid #334155;border-radius:10px;padding:10px}
+    #scene{width:100%;height:560px;background:#0b1220;border-radius:14px}
+    svg text{user-select:none}
+    .node circle{fill:#0ea5e9;stroke:#0c4a6e;stroke-width:2}
+    .node.head circle{stroke:var(--accent);stroke-width:4}
+    .node.new circle{fill:#a78bfa;stroke:#6d28d9}
+    .node .label{fill:white;font-weight:800;font-size:16px}
+    .link{fill:none;stroke-width:3}
+    .link.next{stroke:var(--next)} .link.prev{stroke:var(--prev)} .link.dashed{stroke-dasharray:6 6}
+    .flash{filter:drop-shadow(0 0 6px rgba(245,158,11,.85))}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Lista circular doble — Inserción <em>paso a paso</em></h1>
+    <div class="controls">
+      <input id="valueInput" type="text" placeholder="Valor (ej. A)" value="A" maxlength="3"/>
+      <button id="addPlanBtn" class="primary">Preparar inserción</button>
+      <button id="stepBtn">Paso ▶</button>
+      <button id="playBtn">Reproducir</button>
+      <button id="finishBtn">Finalizar</button>
+      <button id="resetBtn">Reiniciar lista</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel legend">
+      <div>
+        <span class="badge"><span class="dot next"></span> siguiente (→)</span>
+        <span class="badge"><span class="dot prev"></span> anterior (←)</span>
+        <span class="badge"><span class="dot head"></span> cabeza</span>
+      </div>
+      <div class="status" id="statusBox">Escribe un valor y pulsa “Preparar inserción”.</div>
+      <div class="listview"><strong>Lista actual:</strong>
+        <div id="listText" style="margin-top:6px">[vacía]</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <svg id="scene" viewBox="0 0 900 560" xmlns="http://www.w3.org/2000/svg" aria-label="Escena">
+        <defs>
+          <marker id="arrowNext" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 Z" fill="var(--next)"></path>
+          </marker>
+          <marker id="arrowPrev" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 Z" fill="var(--prev)"></path>
+          </marker>
+        </defs>
+        <g id="linksPrev"></g>
+        <g id="linksNext"></g>
+        <g id="nodes"></g>
+      </svg>
+    </section>
+  </main>
+
+  <footer style="padding:8px 18px 16px;color:var(--muted);font-size:12px">Comentarios dentro del código en inglés. Interfaz en español. Sin librerías externas.</footer>
+
+<script>
+// ===================== Visualization & algorithm engine =====================
+// NOTE: Code comments are in English as requested.
+
+const scene      = document.getElementById('scene');
+const G_NODES    = document.getElementById('nodes');
+const G_NEXT     = document.getElementById('linksNext');
+const G_PREV     = document.getElementById('linksPrev');
+const statusBox  = document.getElementById('statusBox');
+const listText   = document.getElementById('listText');
+
+const valueInput = document.getElementById('valueInput');
+const addPlanBtn = document.getElementById('addPlanBtn');
+const stepBtn    = document.getElementById('stepBtn');
+const playBtn    = document.getElementById('playBtn');
+const finishBtn  = document.getElementById('finishBtn');
+const resetBtn   = document.getElementById('resetBtn');
+
+const CENTER = {x:450, y:280};
+const RING_R = 200;   // radius of the ring
+const NODE_R = 26;    // node radius
+
+// ------ Utility to arrange nodes around a circle --------------------------------
+function ringPositions(n){
+  const arr = [];
+  for(let i=0;i<n;i++){
+    // Head at top (angle -90°), order clockwise
+    const ang = -Math.PI/2 + i * (2*Math.PI/n);
+    const x = CENTER.x + RING_R * Math.cos(ang);
+    const y = CENTER.y + RING_R * Math.sin(ang);
+    arr.push({x,y});
+  }
+  return arr;
+}
+
+// ------ Node & link helpers ------------------------------------------------------
+function createNodeView(id, label, css=''){
+  const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+  g.setAttribute('class',`node ${css}`.trim());
+  g.setAttribute('data-id',id);
+  const c = document.createElementNS('http://www.w3.org/2000/svg','circle');
+  c.setAttribute('r', NODE_R); c.setAttribute('cx', 0); c.setAttribute('cy', 0);
+  const t = document.createElementNS('http://www.w3.org/2000/svg','text');
+  t.setAttribute('class','label'); t.setAttribute('text-anchor','middle');
+  t.setAttribute('dominant-baseline','central'); t.textContent = label;
+  g.appendChild(c); g.appendChild(t); return g;
+}
+function moveNodeView(g, x, y){ g.setAttribute('transform',`translate(${x},${y})`); }
+
+function linkPath(x1,y1,x2,y2, clockwise=true){
+  const dx=x2-x1, dy=y2-y1, mx=(x1+x2)/2, my=(y1+y2)/2;
+  const k = clockwise ? 80 : -80; // curvature
+  const len = Math.hypot(dx,dy)||1; const cx=mx + (-dy/len)*k; const cy=my + (dx/len)*k;
+  return `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`;
+}
+function drawLink(group, x1,y1,x2,y2, kind='next', dashed=false){
+  const p = document.createElementNS('http://www.w3.org/2000/svg','path');
+  p.setAttribute('class',`link ${kind} ${dashed?'dashed':''}`);
+  p.setAttribute('d', linkPath(x1,y1,x2,y2, kind==='next'));
+  p.setAttribute('marker-end', kind==='next' ? 'url(#arrowNext)' : 'url(#arrowPrev)');
+  group.appendChild(p); return p;
+}
+
+// ------ Visualization state ------------------------------------------------------
+const state = {
+  nodes: [],     // [{id:'A', view, x, y}] order starts at head index 0 and goes clockwise
+  steps: [],
+  stepIndex: 0,
+  playing: false,
+  planned: null, // planned insertion info
+};
+
+function clearScene(){ G_NODES.innerHTML=''; G_NEXT.innerHTML=''; G_PREV.innerHTML=''; }
+
+function updateListText(){
+  if(state.nodes.length===0){ listText.textContent='[vacía]'; return; }
+  const ids = state.nodes.map(n=>n.id);
+  listText.textContent = ids.join(' ↔ ') + ' ↔ ' + ids[0] + ' (circular)';
+}
+
+function buildRing(){
+  clearScene();
+  const n = state.nodes.length; if(n===0){ updateListText(); return; }
+  const pos = ringPositions(n);
+  // Place nodes at positions
+  for(let i=0;i<n;i++){
+    const item = state.nodes[i]; const p = pos[i]; item.x=p.x; item.y=p.y;
+    const g = createNodeView(item.id, item.id, i===0? 'head':'' );
+    moveNodeView(g, p.x, p.y); item.view=g; G_NODES.appendChild(g);
+  }
+  // Draw next links A->B->...->A
+  for(let i=0;i<n;i++){
+    const a = state.nodes[i]; const b = state.nodes[(i+1)%n];
+    drawLink(G_NEXT, a.x+NODE_R, a.y, b.x-NODE_R, b.y, 'next');
+  }
+  // Draw prev links A<-B<-...<-A
+  for(let i=0;i<n;i++){
+    const a = state.nodes[i]; const b = state.nodes[(i+1)%n];
+    drawLink(G_PREV, a.x-NODE_R, a.y, b.x+NODE_R, b.y, 'prev');
+  }
+  updateListText();
+}
+
+function setStatus(text, fn){ statusBox.innerHTML=text; if(typeof fn==='function') fn(); }
+function flash(el){ el.classList.add('flash'); setTimeout(()=>el.classList.remove('flash'), 700); }
+
+// ------ Insertion planning (step-by-step) ---------------------------------------
+function planInsertion(label){
+  if(!label){ setStatus('Ingresa un valor para el nodo nuevo.',null); return; }
+  if(state.steps.length>0 && state.stepIndex<state.steps.length){
+    setStatus('Termina la inserción en curso (Paso ▶ o Finalizar) antes de iniciar otra.',null); return;
+  }
+  // Case: empty list
+  if(state.nodes.length===0){
+    clearScene();
+    const g = createNodeView(label, label, 'new');
+    moveNodeView(g, CENTER.x, CENTER.y); G_NODES.appendChild(g);
+    state.planned = {id:label, x:CENTER.x, y:CENTER.y, view:g, type:'empty'};
+
+    state.steps = [
+      ()=> setStatus("Paso 1/2 — Lista vacía: 'cabeza = nuevoNodo'.", ()=> flash(g)),
+      ()=> setStatus("Paso 2/2 — El primer nodo apunta a sí mismo (next y prev).", ()=>{
+        drawLink(G_NEXT, CENTER.x+NODE_R, CENTER.y, CENTER.x, CENTER.y-NODE_R, 'next', true);
+        drawLink(G_PREV, CENTER.x-NODE_R, CENTER.y, CENTER.x, CENTER.y+NODE_R, 'prev', true);
+      }),
+      ()=> finalizeInsertion() // invisible final settle
+    ];
+    state.stepIndex = 0; enableSteppers(true);
+    return;
+  }
+
+  // Case: non-empty — follow exactly the Java algorithm
+  buildRing(); // ensure current ring is drawn
+  const tail = state.nodes[state.nodes.length-1];
+  // Place the new node near an empty spot on the ring (between tail and head)
+  const angMid = -Math.PI/2 + (state.nodes.length-0.5) * (2*Math.PI/state.nodes.length);
+  const pX = CENTER.x + (RING_R+40) * Math.cos(angMid);
+  const pY = CENTER.y + (RING_R+40) * Math.sin(angMid);
+  const gNew = createNodeView(label, label, 'new'); moveNodeView(gNew, pX, pY); G_NODES.appendChild(gNew);
+
+  const head = state.nodes[0];
+  state.planned = {id:label, x:pX, y:pY, view:gNew, type:'nonEmpty'};
+
+  state.steps = [
+    ()=> setStatus("Paso 1/5 — Identificar 'actual = cabeza.anterior' (último nodo).", ()=> flash(tail.view)),
+    ()=> setStatus("Paso 2/5 — 'actual.siguiente = nuevoNodo' ("+tail.id+" → "+label+").", ()=>{
+      drawLink(G_NEXT, tail.x-NODE_R, tail.y, pX+NODE_R, pY, 'next', true).classList.add('flash');
+    }),
+    ()=> setStatus("Paso 3/5 — 'nuevoNodo.anterior = actual' ("+label+" ← "+tail.id+").", ()=>{
+      drawLink(G_PREV, pX+NODE_R, pY, tail.x-NODE_R, tail.y, 'prev', true).classList.add('flash');
+    }),
+    ()=> setStatus("Paso 4/5 — 'nuevoNodo.siguiente = cabeza' ("+label+" → "+head.id+").", ()=>{
+      drawLink(G_NEXT, pX, pY-NODE_R, head.x, head.y+NODE_R, 'next', true).classList.add('flash');
+    }),
+    ()=> setStatus("Paso 5/5 — 'cabeza.anterior = nuevoNodo' ("+head.id+" ← "+label+").", ()=>{
+      drawLink(G_PREV, head.x, head.y+NODE_R, pX, pY-NODE_R, 'prev', true).classList.add('flash');
+    }),
+    ()=> finalizeInsertion()
+  ];
+  state.stepIndex = 0; enableSteppers(true);
+}
+
+function finalizeInsertion(){
+  // Commit the new node to the ring and redraw tidily
+  if(!state.planned) return;
+  const label = state.planned.id;
+  if(state.planned.type==='empty'){
+    state.nodes = [{id:label}];
+  } else {
+    state.nodes.push({id:label}); // appended before head in the circular sense
+  }
+  state.planned = null; state.steps = []; state.stepIndex = 0; enableSteppers(false);
+  buildRing();
+  setStatus('Estado final: inserción completada. Usa un nuevo valor para continuar.', null);
+  // Suggest next label automatically (A..Z..A1...)
+  suggestNextValue();
+}
+
+// ------ Step engine -------------------------------------------------------------
+function enableSteppers(enabled){
+  stepBtn.disabled = !enabled; playBtn.disabled = !enabled; finishBtn.disabled = !enabled;
+}
+function step(){
+  if(state.stepIndex >= state.steps.length){ return; }
+  const fn = state.steps[state.stepIndex++]; fn();
+  if(state.stepIndex>=state.steps.length){ enableSteppers(false); }
+}
+function play(){
+  if(playBtn.textContent==='Pausar'){ playBtn.textContent='Reproducir'; state.playing=false; return; }
+  state.playing=true; playBtn.textContent='Pausar';
+  const tick=()=>{
+    if(!state.playing) return;
+    if(state.stepIndex>=state.steps.length){ state.playing=false; playBtn.textContent='Reproducir'; return; }
+    step(); setTimeout(tick, 1000);
+  }; tick();
+}
+function finish(){ while(state.stepIndex < state.steps.length){ step(); } }
+
+// ------ UI wiring ---------------------------------------------------------------
+addPlanBtn.addEventListener('click', ()=> planInsertion((valueInput.value||'').trim()));
+stepBtn.addEventListener('click', step);
+playBtn.addEventListener('click', play);
+finishBtn.addEventListener('click', finish);
+resetBtn.addEventListener('click', ()=>{ state.nodes=[]; state.steps=[]; state.stepIndex=0; state.planned=null; enableSteppers(false); clearScene(); updateListText(); setStatus('Lista reiniciada. Escribe un valor y pulsa “Preparar inserción”.',null); valueInput.value='A'; });
+
+function suggestNextValue(){
+  // Try to progress alphabetically: A,B,C,... then A1,A2,...
+  const used = new Set(state.nodes.map(n=>n.id));
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  for(const ch of letters){ if(!used.has(ch)){ valueInput.value=ch; return; } }
+  let k=1; while(used.has('A'+k)) k++; valueInput.value='A'+k;
+}
+
+// Init
+enableSteppers(false); buildRing(); updateListText(); suggestNextValue();
+setStatus('Escribe un valor y pulsa “Preparar inserción” para ver las asignaciones del algoritmo.',null);
+</script>
+</body>
+</html>
